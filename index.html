@@ -109,6 +109,16 @@
   .who .ring { width: 24px; height: 24px; border-radius: 50%; border: 1.5px dashed var(--faint); display: grid; place-items: center;
                color: var(--muted); font-size: 16px; line-height: 1; }
 
+  /* who does what */
+  .wdw .row { flex-wrap: wrap; row-gap: 8px; }
+  .wdw .t { flex: 1 1 60%; }
+  .chips { display: flex; gap: 6px; flex: 1 1 100%; padding-left: 2px; }
+  .chip { padding: 0; border-radius: 50%; opacity: .32; transition: opacity .15s, transform .12s; }
+  .chip.on { opacity: 1; }
+  .chip.on .av { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--text); }
+  .chip:active { transform: scale(.9); }
+  .chip .av { width: 30px; height: 30px; font-size: 13px; }
+
   /* routine pills */
   .pills { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
   .pill { display: flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 19px; background: var(--fill); font-size: 15.5px;
@@ -758,6 +768,8 @@ function renderToday(m) {
   var doneList = scope.filter(isDone).concat((d.requests || []).filter(isDone));
   var g2 = el('div', 'group');
   if (doneList.length) g2.appendChild(moreRow('Done today', doneList.length, function () { listSheet('Done today', doneList, { thank: true }); }));
+  var nobody = (d.all || []).filter(function (i) { return !owner(i); }).length;
+  g2.appendChild(moreRow('Who does what', nobody ? nobody + ' to give out' : undefined, whoDoesWhat));
   g2.appendChild(moreRow('The week ahead', undefined, function () { state.view = 'week'; window.scrollTo(0, 0); render(); }));
   m.appendChild(g2);
   var foot = el('button', 'foot');
@@ -765,6 +777,43 @@ function renderToday(m) {
   else foot.appendChild(el('span', '', 'Who are you?'));
   foot.onclick = function () { pickMe(); };
   m.appendChild(foot);
+}
+
+// ---------- who does what ----------
+// Every regular job on one screen, with a face per person: one tap gives the job to someone for good.
+function whoDoesWhat() {
+  sheet({ title: 'Who does what', right: 'Done', onRight: function (c) { c(); }, onClose: function () { state.redraw = null; } }, function (p) {
+    var box = el('div', 'wdw');
+    p.appendChild(el('div', 'lbl', 'Tap a face to give someone a regular job. Tap it again to clear it.'));
+    p.appendChild(box);
+    state.redraw = function () {
+      box.innerHTML = '';
+      var jobs = (state.data.all || []).slice(), groups = [], rooms = {};
+      var daily = jobs.filter(function (i) { return i.rep === 'daily'; });
+      if (daily.length) groups.push(['Every day', daily]);
+      jobs.filter(function (i) { return i.rep !== 'daily'; }).forEach(function (i) { var r = roomOf(i); (rooms[r] = rooms[r] || []).push(i); });
+      Object.keys(rooms).sort().forEach(function (r) { groups.push([r, rooms[r]]); });
+      groups.forEach(function (gp) {
+        var left = gp[1].filter(function (i) { return !owner(i); }).length;
+        var l = el('div', 'lbl'); add(l, el('span', '', gp[0]), left ? el('span', 'r', left + ' not given out') : null);
+        var g = el('div', 'group');
+        gp[1].forEach(function (i) {
+          var r = el('div', 'row plain static'), t = el('div', 't'), chips = el('div', 'chips'), who = owner(i);
+          add(t, el('b', '', i.task), el('small', '', i.rep === 'daily' ? 'Every day' : (i.repeat || '') + (i.due ? ' · next ' + whenText(i.due) : '')));
+          PEOPLE.forEach(function (n) {
+            var b = el('button', 'chip' + (who === n ? ' on' : ''));
+            b.setAttribute('aria-label', (who === n ? 'Clear ' : 'Give to ') + n);
+            b.appendChild(avatar(n));
+            b.onclick = function (e) { e.stopPropagation(); buzz(); assign(i, who === n ? '' : n); };
+            chips.appendChild(b);
+          });
+          g.appendChild(add(r, t, chips));
+        });
+        add(box, l, g);
+      });
+    };
+    state.redraw();
+  });
 }
 
 // ---------- the week ahead ----------
