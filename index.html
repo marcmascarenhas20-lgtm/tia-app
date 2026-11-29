@@ -109,6 +109,9 @@
   .who .ring { width: 24px; height: 24px; border-radius: 50%; border: 1.5px dashed var(--faint); display: grid; place-items: center;
                color: var(--muted); font-size: 16px; line-height: 1; }
 
+  /* priority list */
+  .cut { padding: 7px 16px; font-size: 12.5px; color: var(--muted); text-align: center; border-top: 1.5px dashed var(--faint); }
+
   /* who does what */
   .wdw .row { flex-wrap: wrap; row-gap: 8px; }
   .wdw .t { flex: 1 1 60%; }
@@ -556,10 +559,11 @@ function taskRow(i, o) {
   var sub = [];
   if (done) sub.push('Done' + (i.doneBy ? ' by ' + i.doneBy : ''));
   else {
-    if (late) sub.push(i.late === 1 ? '1 day late' : i.late + ' days late');
+    if (late && !o.last) sub.push(i.late === 1 ? '1 day late' : i.late + ' days late');
     if (o.room !== false && roomOf(i) !== 'Other') sub.push(roomOf(i));
     if (o.when && i.due && !late) sub.push(i.inDays ? whenText(i.due) : 'today');
     if (o.last) sub.push(i.lastDone ? 'done ' + whenText(i.lastDone) : 'not done yet');
+    if (o.mins && i.mins) sub.push('~' + minsText(i.mins));
     if (!o.when && !o.nodate && !late && i.inDays && i.due) sub.push('by ' + dShort(i.due));
     if (o.asked && i.addedBy && !i.rep) sub.push('asked by ' + i.addedBy);
   }
@@ -730,10 +734,12 @@ function renderToday(m) {
     var ev = upcomingEvents(3);
     if (ev.length) m.appendChild(group('Events', ev, eventRow));
   }
+  // Regular jobs that are due or behind, most overdue first (time since last done ÷ how often it should happen).
   var isRegular = function (i) { return i.rep && i.rep !== 'daily'; };
-  var behind = overdue.filter(isRegular);
+  var jobs = overdue.concat(today).filter(isRegular).sort(function (a, b) { return staleness(b) - staleness(a); });
   overdue = overdue.filter(function (i) { return !isRegular(i); });
-  add(m, group('Overdue', overdue, row, 'red'), group('Today', today.concat(daily), row), group('Catching up', behind, row), group('Up next', next, row));
+  today = today.filter(function (i) { return !isRegular(i); });
+  add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, d.visitToday || []), group('Today', today.concat(daily), row), group('Up next', next, row));
 
   var left = f(d.overdue).length + f(d.today).length + f(d.requests).length + f(d.daily).length;
   if (!left) {
@@ -760,6 +766,34 @@ function renderToday(m) {
   else foot.appendChild(el('span', '', 'Who are you?'));
   foot.onclick = function () { pickMe(); };
   m.appendChild(foot);
+}
+
+// ---------- priority ----------
+function staleness(i) {
+  if (!i.lastDone) return 99;
+  var every = Number(i.every) || Number(i.rep) || 30;
+  return Math.max(0, -daysUntil(i.lastDone)) / every;
+}
+function minsText(m) { return m < 60 ? m + ' min' : (Math.round(m / 30) / 2) + ' h'; }
+// Regular jobs in order. On a cleaning day, a line shows how far the maid's hours go.
+function prioGroup(items, visits) {
+  if (!items.length) return null;
+  var maids = visits.filter(function (v) { return v.role !== 'cook' && v.hours; });
+  var cap = maids.reduce(function (s, v) { return s + v.hours * 60; }, 0);
+  var total = items.reduce(function (s, i) { return s + (i.mins || 0); }, 0);
+  var w = el('div'), l = el('div', 'lbl'), g = el('div', 'group');
+  var title = maids.length ? 'For ' + maids.map(function (v) { return v.name; }).join(' & ') + '\u2019s visit' : 'Catching up';
+  add(l, el('span', '', title), el('span', 'r', 'most overdue first' + (total ? ' · ~' + minsText(total) : '')));
+  var used = 0, cut = false;
+  items.forEach(function (i) {
+    used += i.mins || 0;
+    if (cap && !cut && used > cap && g.childNodes.length) {
+      g.appendChild(el('div', 'cut', 'Above the line fits in ' + maids.map(function (v) { return v.hours + ' hrs'; }).join(' + ')));
+      cut = true;
+    }
+    g.appendChild(taskRow(i, { last: true, mins: true, nodate: true }));
+  });
+  return add(w, l, g);
 }
 
 // ---------- who does what ----------
