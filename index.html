@@ -293,7 +293,7 @@ var Q = new URLSearchParams(location.search);
 var TG = window.Telegram && window.Telegram.WebApp;
 var SAVED = {}; try { SAVED = JSON.parse(localStorage.getItem('tia_link') || '{}'); } catch (e) {}
 var K = Q.get('k') || SAVED.k || '';
-var DEP = Q.get('a') || SAVED.a || '';
+var DEP = Q.get('a') || SAVED.a || "AKfycbwonMXL98uLyql5qHPddpJE4Vy8JBrKGA89XZPa4npVcROEnwochD_Y2wKLTlQ05PVc";
 var API = 'https://script.google.com/macros/s/' + DEP + '/exec';
 var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events'].indexOf(t) >= 0 ? t : 'today'; })(
   Q.get('tab') || Q.get('tgWebAppStartParam') || (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param));
@@ -302,13 +302,15 @@ if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
 function boot(then) {
   var main = document.getElementById('main');
   var note = function (t, retry) { main.innerHTML = '<p style="padding:80px 28px;text-align:center;color:var(--muted,#888);font-size:16px">' + t + '</p>'; if (retry) main.onclick = function () { main.onclick = null; boot(then); }; };
-  if (!K || !DEP) return note('Open Tia from the family Telegram group.');
-  try { localStorage.setItem('tia_link', JSON.stringify({ k: K, a: DEP })); } catch (e) {}
+  if (!K && !(TG && TG.initData)) return note('Open Tia from the family Telegram group.');
+  if (K) { try { localStorage.setItem('tia_link', JSON.stringify({ k: K, a: DEP })); } catch (e) {} }
   note('Loading…');
   api('apiList').then(function (d) {
     var p = d.people || {};
     NAMES = p.names || []; PEOPLE = NAMES.concat(p.staff || []); ROLES = p.roles || {};
     PEOPLE.forEach(function (n) { INITIALS[n] = n.charAt(0).toUpperCase(); });
+    var me = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;   // Telegram knows who's opening it
+    if (me && NAMES.indexOf(me.first_name) >= 0) { try { if (!localStorage.getItem('tia_who')) localStorage.setItem('tia_who', me.first_name); } catch (e) {} }
     main.innerHTML = '';
     state.data = d; loadRooms(); render(); then();
   }).catch(function () { note('Couldn’t reach Tia. Tap to try again.', true); });
@@ -402,7 +404,7 @@ function toast(msg, action, fn) {
 function api(fn, args) {
   return fetch(API + '?api=1&k=' + encodeURIComponent(K), {
     method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ fn: fn, args: args || [] })
+    body: JSON.stringify({ fn: fn, args: args || [], init: (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '' })
   }).then(function (r) { return r.json(); })
     .then(function (d) { if (d && d.error) throw new Error(d.error); return d; });
 }
