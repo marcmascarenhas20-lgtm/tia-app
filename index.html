@@ -299,6 +299,7 @@ var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon'
   Q.get('tab') || Q.get('tgWebAppStartParam') || (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param));
 var NAMES = [], PEOPLE = [], ROLES = {}, INITIALS = {};
 if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
+window.onerror = function (m, src, line) { var el = document.getElementById('main'); if (el) el.insertAdjacentHTML('beforeend', '<p style=margin:16px;color:#e66;font-size:13px>Error: ' + String(m).replace(/</g, '&lt;') + ' (line ' + line + ')</p>'); };
 function boot(then) {
   var main = document.getElementById('main');
   var note = function (t, retry) { main.innerHTML = '<p style="padding:80px 28px;text-align:center;color:var(--muted,#888);font-size:16px">' + t + '</p>'; if (retry) main.onclick = function () { main.onclick = null; boot(then); }; };
@@ -313,7 +314,7 @@ function boot(then) {
     if (me && NAMES.indexOf(me.first_name) >= 0) { try { if (!localStorage.getItem('tia_who')) localStorage.setItem('tia_who', me.first_name); } catch (e) {} }
     main.innerHTML = '';
     state.data = d; loadRooms(); render(); then();
-  }).catch(function () { note('Couldn’t reach Tia. Tap to try again.', true); });
+  }).catch(function (e) { note('Couldn’t reach Tia (' + String((e && e.message) || e).replace(/</g, '&lt;') + '). Tap to try again.', true); });
 }
 
 var state = {
