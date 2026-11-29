@@ -570,6 +570,7 @@ function taskRow(i, o) {
     if (o.when && i.due && !late) sub.push(i.inDays ? whenText(i.due) : 'today');
     if (o.last) sub.push({ text: i.lastDone ? 'done ' + whenText(i.lastDone) : 'not done yet', red: late || !i.lastDone });
     if (o.mins && i.mins) sub.push('~' + minsText(i.mins));
+    if (o.rep && i.repeat) sub.push(String(i.repeat).toLowerCase() + (i.due && i.inDays ? ' · next ' + whenText(i.due) : ''));
     if (!o.when && !o.nodate && !late && i.inDays && i.due) sub.push('by ' + dShort(i.due));
     if (o.asked && i.addedBy && !i.rep) sub.push('asked by ' + i.addedBy);
   }
@@ -723,7 +724,7 @@ function renderToday(m) {
     var hot = mine.some(function (i) { return i.late > 0; });
     var p = el('button', 'person' + (state.filter === n ? ' on' : ''));
     add(p, avatar(n), el('b', '', n === me ? 'You' : n), el('small', hot ? 'hot' : '', mine.length ? mine.length + ' to do' : 'Free'));
-    p.onclick = function () { buzz(); state.filter = state.filter === n ? 'all' : n; render(); };
+    p.onclick = function () { buzz(); personSheet(n); };
     ppl.appendChild(p);
   });
   m.appendChild(ppl);
@@ -865,6 +866,9 @@ function grip(row, g) {
       row.classList.remove('dragging');
       var ids = order();
       if (ids.join() === before0) return;
+      // keep the order of everything not in this list (other people's lists, the maid's plan)
+      var rest = (state.prioOv || state.data.prio || []).filter(function (x) { return ids.indexOf(x) < 0; });
+      ids = ids.concat(rest);
       var was = state.prioOv;
       state.prioOv = ids; render();
       needWho(function () { server('apiSetPriority', [ids, getWho()], function () { state.prioOv = was; }); });
@@ -876,6 +880,46 @@ function grip(row, g) {
   h.addEventListener('touchstart', start, { passive: false });
   h.addEventListener('mousedown', start);
   return h;
+}
+
+// ---------- one person ----------
+// Tap a face: what's on their plate (one-offs, in their order), what's for today, and every regular job they hold.
+function personSheet(n) {
+  var me = getWho();
+  sheet({ title: n === me ? 'You' : n, right: 'Done', onRight: function (c) { c(); }, onClose: function () { state.redraw = null; } }, function (p) {
+    var box = el('div');
+    p.appendChild(box);
+    state.redraw = function () {
+      box.innerHTML = '';
+      var d = state.data, mine = function (i) { return owner(i) === n && !isDone(i) && !state.gone[i.id]; };
+      var P = state.prioOv || d.prio || [], rank = function (i) { var k = P.indexOf(i.id); return k < 0 ? 1e6 : k; };
+      var when = function (i) { return i.due || '9999'; };
+      var plate = uniq([].concat(d.overdue || [], d.today || [], d.requests || [], d.soon || []))
+        .filter(function (i) { return !i.rep && mine(i); })
+        .sort(function (a, b) { return (rank(a) - rank(b)) || (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0); });
+      var regular = (d.all || []).filter(function (i) { return i.owner === n || i.takenBy === n; });
+      var todays = regular.filter(function (i) { return !isDone(i) && !state.gone[i.id] && (i.rep === 'daily' || i.late > 0 || !i.inDays); })
+        .sort(function (a, b) { return staleness(b) - staleness(a); });
+      var later = regular.filter(function (i) { return todays.indexOf(i) < 0; });
+      if (plate.length) {
+        var l = el('div', 'lbl'), g = el('div', 'group');
+        add(l, el('span', '', 'On ' + (n === me ? 'your' : n + '\u2019s') + ' plate'), el('span', 'r', 'drag ⋮⋮ to move'));
+        plate.forEach(function (i) {
+          var r = taskRow(i, { asked: true, when: true, who: false });
+          r.setAttribute('data-id', i.id);
+          r.appendChild(grip(r, g));
+          g.appendChild(r);
+        });
+        add(box, l, g);
+      }
+      add(box,
+        group('Today', todays, function (i) { return taskRow(i, { last: i.rep !== 'daily', who: false }); }, '', todays.length ? todays.length + ' to do' : ''),
+        group('Regular jobs', later, function (i) { return taskRow(i, { rep: true, who: false }); }));
+      if (!plate.length && !todays.length && !later.length)
+        box.appendChild(el('div', 'empty', (n === me ? 'Nothing on you' : 'Nothing on ' + n) + '. Give out jobs in Who does what.'));
+    };
+    state.redraw();
+  });
 }
 
 // ---------- who does what ----------
