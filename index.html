@@ -766,9 +766,14 @@ function renderToday(m) {
   jobs.sort(function (a, b) { return (rank(a) - rank(b)) || ((isReq(b) ? 1 : 0) - (isReq(a) ? 1 : 0)) || (staleness(b) - staleness(a)); });
   var inPlan = {}; jobs.forEach(function (i) { inPlan[i.id] = 1; });
   var notIn = function (i) { return !inPlan[i.id]; };
-  overdue = overdue.filter(function (i) { return !isRegular(i) && notIn(i); });
-  today = today.filter(function (i) { return !isRegular(i) && notIn(i); });
-  next = next.filter(notIn);
+  // staff jobs only show on the days they come (the plan above covers their next visit)
+  var staff = (d.people && d.people.staff) || [];
+  var here = (d.visitToday || []).map(function (v) { return v.name; });
+  var notAway = function (i) { var o = owner(i); return staff.indexOf(o) < 0 || here.indexOf(o) >= 0; };
+  overdue = overdue.filter(function (i) { return !isRegular(i) && notIn(i) && notAway(i); });
+  today = today.filter(function (i) { return !isRegular(i) && notIn(i) && notAway(i); });
+  daily = daily.filter(notAway);
+  next = next.filter(function (i) { return notIn(i) && notAway(i); });
   add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, visit, isReq), group('Today', today.concat(daily), row), group('Up next', next, row));
 
   var left = f(d.overdue).length + f(d.today).length + f(d.requests).length + f(d.daily).length;
