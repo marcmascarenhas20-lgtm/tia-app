@@ -4,6 +4,8 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <base target="_top">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Tia · House</title>
 <style>
   :root {
     --bg: #f2f2f7; --card: #ffffff; --text: #1c1c1e; --muted: #6c6c70; --faint: #c4c4c9; --line: #dcdce0; --fill: #e8e8ed;
@@ -298,7 +300,9 @@ var API = 'https://script.google.com/macros/s/' + DEP + '/exec';
 var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events'].indexOf(t) >= 0 ? t : 'today'; })(
   Q.get('tab') || Q.get('tgWebAppStartParam') || (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param));
 var NAMES = [], PEOPLE = [], ROLES = {}, INITIALS = {};
-if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
+if (TG) { try { TG.ready(); TG.expand(); if (TG.disableVerticalSwipes) TG.disableVerticalSwipes(); } catch (e) {} }
+var toggleRaw = toggle;   // a light tap on the phone when something's ticked
+toggle = function () { try { TG && TG.HapticFeedback && TG.HapticFeedback.impactOccurred('light'); } catch (e) {} return toggleRaw.apply(this, arguments); };
 window.onerror = function (m, src, line) { var el = document.getElementById('main'); if (el) el.insertAdjacentHTML('beforeend', '<p style=margin:16px;color:#e66;font-size:13px>Error: ' + String(m).replace(/</g, '&lt;') + ' (line ' + line + ')</p>'); };
 // Opens instantly from the last list saved on this phone, then refreshes from Tia.
 function remember(d) { try { localStorage.setItem('tia_cache', JSON.stringify(d)); } catch (e) {} }
