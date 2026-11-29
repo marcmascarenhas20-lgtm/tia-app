@@ -695,7 +695,7 @@ function renderToday(m) {
 
   var f = function (l) { return (l || []).filter(function (i) { return !isDone(i) && !state.gone[i.id] && passes(i); }); };
   var overdue = f(d.overdue), today = f(d.today), next = f(d.requests);
-  var routine = d.daily.filter(function (i) { return state.filter === 'all' || passes(i); });
+  var daily = f(d.daily);   // every-day jobs sit in Today with everything else
 
   // the household at a glance: tap a face to see only their jobs
   var openAll = uniq([].concat(d.overdue, d.today, d.requests, d.daily)).filter(function (i) { return !isDone(i); });
@@ -714,13 +714,14 @@ function renderToday(m) {
   var row = function (i) { return taskRow(i, { asked: true }); };
   if (state.filter === 'all' && me) {
     var isMine = function (i) { return owner(i) === me; };
-    var mine = overdue.concat(today, next).filter(isMine);
+    var mine = overdue.concat(today, daily, next).filter(isMine);
     overdue = overdue.filter(function (i) { return !isMine(i); });
     today = today.filter(function (i) { return !isMine(i); });
+    daily = daily.filter(function (i) { return !isMine(i); });
     next = next.filter(function (i) { return !isMine(i); });
     if (mine.length) m.appendChild(group('For you', mine, function (i) { return taskRow(i, { asked: true, who: false }); }));
     else {
-      var free = overdue.concat(today, next).filter(function (i) { return !owner(i); }).slice(0, 2);
+      var free = overdue.concat(today, daily, next).filter(function (i) { return !owner(i); }).slice(0, 2);
       if (free.length) m.appendChild(group('Nothing on you. Pick one up?', free, function (i) { return taskRow(i, { take: true }); }));
     }
   }
@@ -732,9 +733,9 @@ function renderToday(m) {
   var isRegular = function (i) { return i.rep && i.rep !== 'daily'; };
   var behind = overdue.filter(isRegular);
   overdue = overdue.filter(function (i) { return !isRegular(i); });
-  add(m, group('Overdue', overdue, row, 'red'), group('Today', today, row), group('Catching up', behind, row), group('Up next', next, row));
+  add(m, group('Overdue', overdue, row, 'red'), group('Today', today.concat(daily), row), group('Catching up', behind, row), group('Up next', next, row));
 
-  var left = f(d.overdue).length + f(d.today).length + f(d.requests).length;
+  var left = f(d.overdue).length + f(d.today).length + f(d.requests).length + f(d.daily).length;
   if (!left) {
     var who = state.filter === 'all' ? '' : state.filter === me ? 'you' : state.filter;
     if (who) m.appendChild(add(el('div', 'group'), el('div', 'empty', 'Nothing on the list for ' + who + '. Tap the face again to see everyone.')));
@@ -744,24 +745,6 @@ function renderToday(m) {
         el('small', '', doneN ? doneN + ' things done. Thank you, everyone.' : 'Enjoy the day.'));
       m.appendChild(add(el('div', 'group'), c));
     }
-  }
-
-  if (routine.length) {
-    var dn = routine.filter(isDone).length;
-    var l = el('div', 'lbl'); add(l, el('span', '', 'Every day'), el('span', 'r', dn + ' of ' + routine.length));
-    var g = el('div', 'group'), pills = el('div', 'pills');
-    routine.forEach(function (i) {
-      var p = el('button', 'pill' + (isDone(i) ? ' done' : ''));
-      p.appendChild(document.createTextNode(i.task));
-      if (owner(i) && !isDone(i)) p.appendChild(avatar(owner(i), 'xs'));
-      p.onclick = function () { if (p._lp) { p._lp = false; return; } toggle(i, p); };
-      var timer;
-      p.oncontextmenu = function (e) { e.preventDefault(); editTask(i); };
-      p.ontouchstart = function () { p._lp = false; timer = setTimeout(function () { p._lp = true; editTask(i); }, 550); };
-      p.ontouchend = p.ontouchmove = function () { clearTimeout(timer); };
-      pills.appendChild(p);
-    });
-    add(m, l, add(g, pills));
   }
 
   // quiet extras
