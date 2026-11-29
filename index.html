@@ -110,6 +110,10 @@
                color: var(--muted); font-size: 16px; line-height: 1; }
 
   /* priority list */
+  .grip { flex: none; padding: 14px 6px 14px 10px; margin: -14px -8px -14px -2px; color: var(--muted); font-size: 18px; line-height: 1;
+          letter-spacing: -2px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  .row.dragging { background: var(--fill); box-shadow: 0 8px 24px rgba(0,0,0,.35); z-index: 3; }
+  .t small .lastred { color: var(--red); font-weight: 500; }
   .cut { padding: 7px 16px; font-size: 12.5px; color: var(--muted); text-align: center; border-top: 1.5px dashed var(--faint); }
 
   /* who does what */
@@ -432,7 +436,7 @@ function api(fn, args) {
   }).then(function (r) { return r.json(); })
     .then(function (d) { if (d && d.error) throw new Error(d.error); return d; });
 }
-function fresh(d) { state.data = d; state.doneOv = {}; state.whoOv = {}; state.gone = {}; state.ver++; loadRooms(); }
+function fresh(d) { state.data = d; state.prioOv = null; state.doneOv = {}; state.whoOv = {}; state.gone = {}; state.ver++; loadRooms(); }
 function server(fn, args, onFail) {
   state.pending++;
   api(fn, args).then(function (d) {
@@ -562,12 +566,20 @@ function taskRow(i, o) {
     if (late && !o.last) sub.push(i.late === 1 ? '1 day late' : i.late + ' days late');
     if (o.room !== false && roomOf(i) !== 'Other') sub.push(roomOf(i));
     if (o.when && i.due && !late) sub.push(i.inDays ? whenText(i.due) : 'today');
-    if (o.last) sub.push(i.lastDone ? 'done ' + whenText(i.lastDone) : 'not done yet');
+    if (o.last) sub.push({ text: i.lastDone ? 'done ' + whenText(i.lastDone) : 'not done yet', red: late || !i.lastDone });
     if (o.mins && i.mins) sub.push('~' + minsText(i.mins));
     if (!o.when && !o.nodate && !late && i.inDays && i.due) sub.push('by ' + dShort(i.due));
     if (o.asked && i.addedBy && !i.rep) sub.push('asked by ' + i.addedBy);
   }
-  if (sub.length) t.appendChild(el('small', hot ? 'red' : '', sub.join(' · ')));
+  if (sub.length) {
+    var sm = el('small', hot ? 'red' : '');
+    sub.forEach(function (x, k) {
+      if (k) sm.appendChild(document.createTextNode(' · '));
+      if (typeof x === 'string') sm.appendChild(document.createTextNode(x));
+      else sm.appendChild(el('span', x.red ? 'lastred' : '', x.text));
+    });
+    t.appendChild(sm);
+  }
   add(r, c, t);
   var who = owner(i);
   if (done && o.thank && i.doneBy && i.doneBy !== getWho() && getWho()) {
@@ -736,7 +748,8 @@ function renderToday(m) {
   }
   // Regular jobs that are due or behind, most overdue first (time since last done ÷ how often it should happen).
   var isRegular = function (i) { return i.rep && i.rep !== 'daily'; };
-  var jobs = overdue.concat(today).filter(isRegular).sort(function (a, b) { return staleness(b) - staleness(a); });
+  var P = state.prioOv || d.prio || [], rank = function (i) { var k = P.indexOf(i.id); return k < 0 ? 1e6 : k; };
+  var jobs = overdue.concat(today).filter(isRegular).sort(function (a, b) { return (rank(a) - rank(b)) || (staleness(b) - staleness(a)); });
   overdue = overdue.filter(function (i) { return !isRegular(i); });
   today = today.filter(function (i) { return !isRegular(i); });
   add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, d.visitToday || []), group('Today', today.concat(daily), row), group('Up next', next, row));
@@ -783,7 +796,7 @@ function prioGroup(items, visits) {
   var total = items.reduce(function (s, i) { return s + (i.mins || 0); }, 0);
   var w = el('div'), l = el('div', 'lbl'), g = el('div', 'group');
   var title = maids.length ? 'For ' + maids.map(function (v) { return v.name; }).join(' & ') + '\u2019s visit' : 'Catching up';
-  add(l, el('span', '', title), el('span', 'r', 'most overdue first' + (total ? ' · ~' + minsText(total) : '')));
+  add(l, el('span', '', title), el('span', 'r', (total ? '~' + minsText(total) + ' · ' : '') + 'drag ⋮⋮ to move'));
   var used = 0, cut = false;
   items.forEach(function (i) {
     used += i.mins || 0;
@@ -791,9 +804,50 @@ function prioGroup(items, visits) {
       g.appendChild(el('div', 'cut', 'Above the line fits in ' + maids.map(function (v) { return v.hours + ' hrs'; }).join(' + ')));
       cut = true;
     }
-    g.appendChild(taskRow(i, { last: true, mins: true, nodate: true }));
+    var r = taskRow(i, { last: true, mins: true, nodate: true });
+    r.setAttribute('data-id', i.id);
+    if (!isDone(i)) r.appendChild(grip(r, g));
+    g.appendChild(r);
   });
   return add(w, l, g);
+}
+// Hold ⋮⋮ and drag a job up or down. The new order is saved for everyone. (Touch and mouse, so it works in every webview.)
+function grip(row, g) {
+  var h = el('span', 'grip', '⋮⋮');
+  h.setAttribute('aria-label', 'Drag to reorder');
+  h.onclick = function (e) { e.stopPropagation(); };
+  var start = function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var touch = e.type === 'touchstart';
+    row.classList.add('dragging'); buzz();
+    var order = function () { return [].slice.call(g.querySelectorAll('.row')).map(function (r) { return r.getAttribute('data-id'); }).filter(Boolean); };
+    var before0 = order().join();
+    var move = function (ev) {
+      if (ev.cancelable) ev.preventDefault();
+      var y = touch ? ev.touches[0].clientY : ev.clientY;
+      var rows = [].slice.call(g.querySelectorAll('.row')).filter(function (r) { return r !== row; }), before = null;
+      for (var k = 0; k < rows.length; k++) { var b = rows[k].getBoundingClientRect(); if (y < b.top + b.height / 2) { before = rows[k]; break; } }
+      if (before) { if (row.nextSibling !== before) g.insertBefore(row, before); }
+      else if (g.lastChild !== row) g.appendChild(row);
+    };
+    var end = function () {
+      document.removeEventListener(touch ? 'touchmove' : 'mousemove', move, { passive: false });
+      document.removeEventListener(touch ? 'touchend' : 'mouseup', end);
+      if (touch) document.removeEventListener('touchcancel', end);
+      row.classList.remove('dragging');
+      var ids = order();
+      if (ids.join() === before0) return;
+      var was = state.prioOv;
+      state.prioOv = ids; render();
+      needWho(function () { server('apiSetPriority', [ids, getWho()], function () { state.prioOv = was; }); });
+    };
+    document.addEventListener(touch ? 'touchmove' : 'mousemove', move, { passive: false });
+    document.addEventListener(touch ? 'touchend' : 'mouseup', end);
+    if (touch) document.addEventListener('touchcancel', end);
+  };
+  h.addEventListener('touchstart', start, { passive: false });
+  h.addEventListener('mousedown', start);
+  return h;
 }
 
 // ---------- who does what ----------
