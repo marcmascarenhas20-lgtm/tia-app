@@ -1278,6 +1278,7 @@ function renderShop(m) {
   if (state.list === 'grocery') boughtSection(m, items);
 }
 
+function money(n) { n = Number(n) || 0; return n % 1 ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n.toLocaleString('en-IN'); }
 // What we've bought (from receipts): last bought, how often, and a one-tap add when it's about due again.
 function boughtSection(m, onList) {
   var b = (state.data.bought || {}), list = b.items || [];
@@ -1293,6 +1294,9 @@ function boughtSection(m, onList) {
     sm.appendChild(el('span', due ? 'lastred' : '', 'last ' + whenText(x.last)));
     sm.appendChild(document.createTextNode(x.every ? ' · usually every ' + x.every + ' days' : ' · bought ' + x.n + '×'));
     t.appendChild(sm);
+    var what = [x.brand, x.size].filter(Boolean).join(' · ');
+    var price = x.amount ? (x.qty > 1 ? x.qty + ' × ₹' + money(x.unit) + ' = ₹' + money(x.amount) : '₹' + money(x.amount)) : '';
+    if (what || price) t.appendChild(el('small', '', [what, price].filter(Boolean).join(' · ')));
     add(r, el('span', 'bico', due ? '🛒' : '🧾'), t);
     if (due && !listed(x)) {
       var btn = el('button', 'take', '+ Add');
