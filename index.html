@@ -300,21 +300,27 @@ var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon'
 var NAMES = [], PEOPLE = [], ROLES = {}, INITIALS = {};
 if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
 window.onerror = function (m, src, line) { var el = document.getElementById('main'); if (el) el.insertAdjacentHTML('beforeend', '<p style=margin:16px;color:#e66;font-size:13px>Error: ' + String(m).replace(/</g, '&lt;') + ' (line ' + line + ')</p>'); };
+// Opens instantly from the last list saved on this phone, then refreshes from Tia.
+function remember(d) { try { localStorage.setItem('tia_cache', JSON.stringify(d)); } catch (e) {} }
+var apiRaw = api;
+api = function (fn, args) { return apiRaw(fn, args).then(function (d) { if (fn === 'apiList' && d && !d.error) remember(d); return d; }); };
+function usePeople(d) {
+  var p = d.people || {};
+  NAMES = p.names || []; PEOPLE = NAMES.concat(p.staff || []); ROLES = p.roles || {};
+  PEOPLE.forEach(function (n) { INITIALS[n] = n.charAt(0).toUpperCase(); });
+  var me = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;   // Telegram knows who's opening it
+  if (me && NAMES.indexOf(me.first_name) >= 0) { try { if (!localStorage.getItem('tia_who')) localStorage.setItem('tia_who', me.first_name); } catch (e) {} }
+}
 function boot(then) {
-  var main = document.getElementById('main');
+  var main = document.getElementById('main'), started = false;
   var note = function (t, retry) { main.innerHTML = '<p style="padding:80px 28px;text-align:center;color:var(--muted,#888);font-size:16px">' + t + '</p>'; if (retry) main.onclick = function () { main.onclick = null; boot(then); }; };
+  var start = function (d) { usePeople(d); state.data = d; main.innerHTML = ''; loadRooms(); render(); if (!started) { started = true; then(); } };
   if (!K && !(TG && TG.initData)) return note('Open Tia from the family Telegram group.');
   if (K) { try { localStorage.setItem('tia_link', JSON.stringify({ k: K, a: DEP })); } catch (e) {} }
-  note('Loading…');
-  api('apiList').then(function (d) {
-    var p = d.people || {};
-    NAMES = p.names || []; PEOPLE = NAMES.concat(p.staff || []); ROLES = p.roles || {};
-    PEOPLE.forEach(function (n) { INITIALS[n] = n.charAt(0).toUpperCase(); });
-    var me = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;   // Telegram knows who's opening it
-    if (me && NAMES.indexOf(me.first_name) >= 0) { try { if (!localStorage.getItem('tia_who')) localStorage.setItem('tia_who', me.first_name); } catch (e) {} }
-    main.innerHTML = '';
-    state.data = d; loadRooms(); render(); then();
-  }).catch(function (e) { note('Couldn’t reach Tia (' + String((e && e.message) || e).replace(/</g, '&lt;') + '). Tap to try again.', true); });
+  var cached = null; try { cached = JSON.parse(localStorage.getItem('tia_cache') || 'null'); } catch (e) {}
+  if (cached && cached.people) start(cached); else note('Loading…');
+  api('apiList').then(function (d) { if (started) { usePeople(d); fresh(d); render(); } else start(d); })
+    .catch(function (e) { if (!started) note('Couldn’t reach Tia (' + String((e && e.message) || e).replace(/</g, '&lt;') + '). Tap to try again.', true); });
 }
 
 var state = {
@@ -590,7 +596,7 @@ function group(label, items, makeRow, cls, right) {
   return add(w, l, g);
 }
 
-function head(title, sub, right) {
+function pageHead(title, sub, right) {
   var h = el('div', 'head'), t = el('div', 'h');
   add(t, el('h1', '', title), el('div', 'sub', sub));
   add(h, t, right);
@@ -661,7 +667,7 @@ function renderToday(m) {
   var scope = uniq([].concat(d.overdue, d.today, d.daily, d.doneToday || []));
   var doneN = scope.filter(isDone).length;
   var now = new Date();
-  m.appendChild(head(now.toLocaleDateString('en-GB', { weekday: 'long' }),
+  m.appendChild(pageHead(now.toLocaleDateString('en-GB', { weekday: 'long' }),
     now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }), ring(doneN, scope.length)));
 
   var seg = el('div', 'seg vseg');
@@ -867,7 +873,7 @@ function renderHome(m) {
   var due = names.filter(function (n) { return roomStatus(map[n]).rank === 1; }).length;
   var all = [].concat.apply([], names.map(function (n) { return map[n]; }));
   var hf = freshAvg(all);
-  m.appendChild(head('Home', (hf === null ? '' : Math.round(hf * 100) + '% fresh \u00b7 ') + (late ? late + ' overdue' : due ? due + ' due today' : 'all on track'),
+  m.appendChild(pageHead('Home', (hf === null ? '' : Math.round(hf * 100) + '% fresh \u00b7 ') + (late ? late + ' overdue' : due ? due + ' due today' : 'all on track'),
     hf === null ? null : pctRing(hf, 'House freshness')));
 
   var s = el('input', 'search');
@@ -1122,7 +1128,7 @@ function renderShop(m) {
   var d = state.data, L = LISTS[state.list];
   var items = (d[state.list] || []).filter(function (i) { return !state.gone[i.id]; });
   var gone = state.list === 'fridge' ? (d.fridgeGone || []) : (d.shopGone || []).filter(function (i) { return i.area === L.area; });
-  m.appendChild(head('Shopping', d.grocery.length + d.amazon.length ? (d.grocery.length + d.amazon.length) + ' to get' : 'Nothing to get'));
+  m.appendChild(pageHead('Shopping', d.grocery.length + d.amazon.length ? (d.grocery.length + d.amazon.length) + ' to get' : 'Nothing to get'));
   var seg = el('div', 'seg');
   Object.keys(LISTS).forEach(function (k) {
     var n = (d[k] || []).filter(function (i) { return !isDone(i); }).length;
@@ -1228,7 +1234,7 @@ function renderEvents(m) {
   var ideas = ev.filter(function (e) { return !e.date; });
   var past = ev.filter(function (e) { return e.date && daysUntil(e.date) < 0; }).sort(byWhen).reverse();
   var week = upcoming.filter(function (e) { return daysUntil(e.date) <= 7; });
-  m.appendChild(head('Events', week.length ? week.length + ' this week' : upcoming.length ? 'Next: ' + upcoming[0].title : 'Nothing planned'));
+  m.appendChild(pageHead('Events', week.length ? week.length + ' this week' : upcoming.length ? 'Next: ' + upcoming[0].title : 'Nothing planned'));
   m.appendChild(add(el('div', 'group'), monthCalendar(ev)));
 
   if (state.evDay) {
