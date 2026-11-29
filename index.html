@@ -749,12 +749,27 @@ function renderToday(m) {
     if (ev.length) m.appendChild(group('Events', ev, eventRow));
   }
   // Regular jobs that are due or behind, most overdue first (time since last done ÷ how often it should happen).
+  // On the maid's day (or the day before), it becomes her plan: the family's requests for her first, then the
+  // cleaning most overdue first, with a line where her hours run out. Drag to change what she does.
   var isRegular = function (i) { return i.rep && i.rep !== 'daily'; };
+  var visit = maidVisit(d);
   var P = state.prioOv || d.prio || [], rank = function (i) { var k = P.indexOf(i.id); return k < 0 ? 1e6 : k; };
-  var jobs = overdue.concat(today).filter(isRegular).sort(function (a, b) { return (rank(a) - rank(b)) || (staleness(b) - staleness(a)); });
-  overdue = overdue.filter(function (i) { return !isRegular(i); });
-  today = today.filter(function (i) { return !isRegular(i); });
-  add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, d.visitToday || []), group('Today', today.concat(daily), row), group('Up next', next, row));
+  // things asked of her for this visit (or for an earlier day and still not done), not ones booked for a later visit
+  var isReq = function (i) { return visit && !i.rep && i.assigned === visit.name && (!i.due || i.due <= visit.date); };
+  var pool = uniq([].concat(f(d.overdue), f(d.today), visit ? f(d.soon) : [], f(d.requests)));
+  var jobs = pool.filter(function (i) {
+    if (isReq(i)) return true;
+    if (!isRegular(i)) return false;
+    if (visit) return (!owner(i) || owner(i) === visit.name) && (!i.due || i.due <= visit.date);
+    return i.late > 0 || !i.inDays;
+  }).filter(function (i) { return state.filter === 'all' || passes(i); });
+  jobs.sort(function (a, b) { return (rank(a) - rank(b)) || ((isReq(b) ? 1 : 0) - (isReq(a) ? 1 : 0)) || (staleness(b) - staleness(a)); });
+  var inPlan = {}; jobs.forEach(function (i) { inPlan[i.id] = 1; });
+  var notIn = function (i) { return !inPlan[i.id]; };
+  overdue = overdue.filter(function (i) { return !isRegular(i) && notIn(i); });
+  today = today.filter(function (i) { return !isRegular(i) && notIn(i); });
+  next = next.filter(notIn);
+  add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, visit, isReq), group('Today', today.concat(daily), row), group('Up next', next, row));
 
   var left = f(d.overdue).length + f(d.today).length + f(d.requests).length + f(d.daily).length;
   if (!left) {
@@ -790,23 +805,29 @@ function staleness(i) {
   return Math.max(0, -daysUntil(i.lastDone)) / every;
 }
 function minsText(m) { return m < 60 ? m + ' min' : (Math.round(m / 30) / 2) + ' h'; }
-// Regular jobs in order. On a cleaning day, a line shows how far the maid's hours go.
-function prioGroup(items, visits) {
+// The maid visiting today, or else tomorrow (so the plan can be set the evening before).
+function maidVisit(d) {
+  var now = (d.visitToday || []).filter(function (v) { return v.role !== 'cook'; })[0];
+  if (now) return { name: now.name, date: isoDay(0), when: now.when, hours: now.hours, label: now.when === 'morning' ? 'this morning' : 'this evening' };
+  var nx = (d.visitNext || []).filter(function (v) { return v.role !== 'cook' && v.date === isoDay(1); })[0];
+  return nx ? { name: nx.name, date: nx.date, when: nx.when, hours: nx.hours, label: 'tomorrow ' + nx.when } : null;
+}
+// Jobs in order. On a cleaning day, a line shows how far the maid's hours go.
+function prioGroup(items, visit, isReq) {
   if (!items.length) return null;
-  var maids = visits.filter(function (v) { return v.role !== 'cook' && v.hours; });
-  var cap = maids.reduce(function (s, v) { return s + v.hours * 60; }, 0);
+  var cap = visit && visit.hours ? visit.hours * 60 : 0;
   var total = items.reduce(function (s, i) { return s + (i.mins || 0); }, 0);
   var w = el('div'), l = el('div', 'lbl'), g = el('div', 'group');
-  var title = maids.length ? 'For ' + maids.map(function (v) { return v.name; }).join(' & ') + '\u2019s visit' : 'Catching up';
+  var title = visit ? visit.name + ' · ' + visit.label : 'Catching up';
   add(l, el('span', '', title), el('span', 'r', (total ? '~' + minsText(total) + ' · ' : '') + 'drag ⋮⋮ to move'));
   var used = 0, cut = false;
   items.forEach(function (i) {
     used += i.mins || 0;
     if (cap && !cut && used > cap && g.childNodes.length) {
-      g.appendChild(el('div', 'cut', 'Above the line fits in ' + maids.map(function (v) { return v.hours + ' hrs'; }).join(' + ')));
+      g.appendChild(el('div', 'cut', 'Above the line fits in ' + visit.name + '\u2019s ' + visit.hours + ' hrs · below moves to next time'));
       cut = true;
     }
-    var r = taskRow(i, { last: true, mins: true, nodate: true });
+    var r = isReq && isReq(i) ? taskRow(i, { asked: true, mins: true, nodate: true, room: false }) : taskRow(i, { last: true, mins: true, nodate: true });
     r.setAttribute('data-id', i.id);
     if (!isDone(i)) r.appendChild(grip(r, g));
     g.appendChild(r);
