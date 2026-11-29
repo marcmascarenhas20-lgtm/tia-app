@@ -109,6 +109,8 @@
   .who .ring { width: 24px; height: 24px; border-radius: 50%; border: 1.5px dashed var(--faint); display: grid; place-items: center;
                color: var(--muted); font-size: 16px; line-height: 1; }
 
+  .bico { flex: none; width: 26px; text-align: center; font-size: 18px; }
+
   /* priority list */
   .grip { flex: none; padding: 14px 6px 14px 10px; margin: -14px -8px -14px -2px; color: var(--muted); font-size: 18px; line-height: 1;
           letter-spacing: -2px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -1273,6 +1275,33 @@ function renderShop(m) {
   });
   if (!g.childNodes.length) g.appendChild(el('div', 'empty', L.empty));
   m.appendChild(g);
+  if (state.list === 'grocery') boughtSection(m, items);
+}
+
+// What we've bought (from receipts): last bought, how often, and a one-tap add when it's about due again.
+function boughtSection(m, onList) {
+  var b = (state.data.bought || {}), list = b.items || [];
+  if (!list.length) return;
+  var listed = function (x) { return onList.some(function (i) { return i.task.toLowerCase() === x.item.toLowerCase(); }); };
+  var l = el('div', 'lbl');
+  add(l, el('span', '', 'Bought before'), b.monthSpend ? el('span', 'r', '₹' + b.monthSpend.toLocaleString('en-IN') + ' this month') : null);
+  var g = el('div', 'group');
+  list.forEach(function (x) {
+    var r = el('div', 'row plain static'), t = el('div', 't'), due = x.next && daysUntil(x.next) <= 2;
+    t.appendChild(el('b', '', x.item));
+    var sm = el('small', '');
+    sm.appendChild(el('span', due ? 'lastred' : '', 'last ' + whenText(x.last)));
+    sm.appendChild(document.createTextNode(x.every ? ' · usually every ' + x.every + ' days' : ' · bought ' + x.n + '×'));
+    t.appendChild(sm);
+    add(r, el('span', 'bico', due ? '🛒' : '🧾'), t);
+    if (due && !listed(x)) {
+      var btn = el('button', 'take', '+ Add');
+      btn.onclick = function (e) { e.stopPropagation(); buzz(); btn.disabled = true; btn.textContent = 'Added'; needWho(function () { server('apiAdd', [x.item, getWho(), 'Grocery']); }); };
+      r.appendChild(btn);
+    }
+    g.appendChild(r);
+  });
+  add(m, l, g);
 }
 
 // ---------- Events ----------
