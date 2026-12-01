@@ -51,6 +51,21 @@
   .sheet .lbl { font-size: 13px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; margin: 0 4px 7px; }
   .sheet .lbl .r { font-size: 13px; }
   .lbl.red { color: var(--red); }
+  .plan-q { margin: 6px 4px 14px; }
+  .plan-q b { display: block; font-size: 24px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
+  .plan-q small { display: block; margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.4; }
+  textarea.dump { display: block; width: 100%; min-height: 168px; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--card);
+                  box-shadow: var(--shadow); font-size: 17px; line-height: 1.45; resize: none; outline: 0; }
+  .dump-actions { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; }
+  .mic { flex: none; width: 56px; height: 56px; border-radius: 28px; background: var(--fill); font-size: 24px; }
+  .mic.on { background: var(--red); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.08); } }
+  .go { flex: 1; height: 52px; border-radius: 14px; background: var(--accent); color: #fff; font-size: 17px; font-weight: 600; }
+  .go:disabled { opacity: .6; }
+  .linkbtn { display: block; margin: 4px auto 18px; color: var(--accent); font-size: 16px; }
+  .sched .row { min-height: 44px; padding: 9px 14px; }
+  .sched .tm { flex: none; width: 74px; color: var(--muted); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+  .fits { color: var(--accent); font-weight: 500; }
   .spend-hero { text-align: center; margin: 4px 0 18px; }
   .spend-hero b { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.6px; }
   .spend-hero small { color: var(--muted); font-size: 14px; }
@@ -327,7 +342,7 @@ var SAVED = {}; try { SAVED = JSON.parse(localStorage.getItem('tia_link') || '{}
 var K = Q.get('k') || SAVED.k || '';
 var DEP = Q.get('a') || SAVED.a || "AKfycbwonMXL98uLyql5qHPddpJE4Vy8JBrKGA89XZPa4npVcROEnwochD_Y2wKLTlQ05PVc";
 var API = 'https://script.google.com/macros/s/' + DEP + '/exec';
-var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events'].indexOf(t) >= 0 ? t : 'today'; })(
+var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events', 'plan'].indexOf(t) >= 0 ? t : 'today'; })(
   Q.get('tab') || Q.get('tgWebAppStartParam') || (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param));
 var NAMES = [], PEOPLE = [], ROLES = {}, INITIALS = {};
 if (TG) { try { TG.ready(); TG.expand(); if (TG.disableVerticalSwipes) TG.disableVerticalSwipes(); } catch (e) {} }
@@ -722,6 +737,7 @@ function renderToday(m) {
   });
   m.appendChild(seg);
   if (state.view === 'week') return renderWeek(m);
+  planCard(m);
 
   var f = function (l) { return (l || []).filter(function (i) { return !isDone(i) && !state.gone[i.id] && passes(i); }); };
   var overdue = f(d.overdue), today = f(d.today), next = f(d.requests);
@@ -1360,6 +1376,121 @@ function renderShop(m) {
   if (state.list === 'grocery') boughtSection(m, items);
 }
 
+// ---------- My day: say what's on your plate, get the day back, and pick up a house job ----------
+function planCard(m) {
+  var me = getWho();
+  if (!me || NAMES.indexOf(me) < 0) return;
+  var plan = (state.data.plans || {})[me];
+  var r = el('div', 'row'), t = el('div', 't');
+  t.appendChild(el('b', '', plan ? 'Your day' : 'What’s on your plate today?'));
+  t.appendChild(el('small', '', plan ? plan.summary || 'Planned at ' + plan.at : 'Talk it through and Tia plans your day'));
+  add(r, el('span', 'bico', '🗓'), t, el('span', 'note', '›'));
+  r.onclick = function () { buzz(); planSheet(); };
+  m.appendChild(add(el('div', 'group'), r));
+}
+function planSheet() {
+  needWho(function () {
+    var me = getWho();
+    sheet({ title: 'My day', right: 'Done', onRight: function (c) { c(); }, onClose: function () { state.redraw = null; } }, function (p) {
+      var box = el('div');
+      p.appendChild(box);
+      var step = (state.data.plans || {})[me] ? 'plan' : 'dump';
+      var draw = function () {
+        box.innerHTML = '';
+        var plan = (state.data.plans || {})[me];
+        if (step === 'dump' || !plan) drawDump(plan); else drawPlan(plan);
+      };
+      state.redraw = function () { if (step === 'plan') draw(); };
+      var drawDump = function (plan) {
+        var q = el('div', 'plan-q');
+        add(q, el('b', '', plan ? 'Anything else today?' : 'What’s on your plate today?'),
+          el('small', '', 'Just talk: work, errands, plans, when you’re free. Tap 🎤 below or the mic on your keyboard.'));
+        var ta = el('textarea', 'dump');
+        ta.placeholder = 'e.g. Calls from 10 to 1, then the bank. Gym at 6. Free after 8.';
+        var row = el('div', 'dump-actions');
+        var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR) {
+          var mic = el('button', 'mic', '🎤'), rec = null;
+          mic.onclick = function () {
+            if (rec) { rec.stop(); return; }
+            try {
+              rec = new SR(); rec.lang = 'en-IN'; rec.continuous = true; rec.interimResults = true;
+              var base = ta.value.trim();
+              rec.onresult = function (e) { var t = ''; for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' '; ta.value = (base ? base + ' ' : '') + t.trim(); };
+              rec.onend = rec.onerror = function () { rec = null; mic.classList.remove('on'); };
+              rec.start(); mic.classList.add('on'); buzz();
+            } catch (e) { rec = null; mic.classList.remove('on'); ta.focus(); }
+          };
+          row.appendChild(mic);
+        }
+        var go = el('button', 'go', plan ? 'Update my day' : 'Plan my day');
+        go.onclick = function () {
+          var v = ta.value.trim();
+          if (!v) { ta.focus(); return; }
+          go.disabled = true; go.textContent = 'Planning your day…';
+          api('apiPlanDay', [v, me]).then(function (d) { fresh(d); step = 'plan'; draw(); render(); })
+            .catch(function (e) { go.disabled = false; go.textContent = 'Try again'; showError(e && e.message ? e.message : String(e)); });
+        };
+        row.appendChild(go);
+        add(box, q, ta, row);
+        if (plan) { var back = el('button', 'linkbtn', '‹ Back to my day'); back.onclick = function () { step = 'plan'; draw(); }; box.appendChild(back); }
+        if (!SR) setTimeout(function () { ta.focus(); }, 350);
+      };
+      var drawPlan = function (plan) {
+        var d = state.data, items = uniq([].concat(d.overdue || [], d.today || [], d.daily || [], d.requests || [], d.all || []));
+        var byId = {}; items.forEach(function (i) { byId[i.id] = i; });
+        var q = el('div', 'plan-q');
+        add(q, el('b', '', plan.summary || 'Your day'), el('small', '', 'Planned at ' + plan.at));
+        box.appendChild(q);
+        if (plan.schedule && plan.schedule.length) {
+          var g = el('div', 'group sched');
+          plan.schedule.forEach(function (x) { var r = el('div', 'row plain static'); add(r, el('span', 'tm', x.time), el('div', 't', x.what)); g.appendChild(r); });
+          add(box, add(el('div', 'lbl'), el('span', '', 'Hour by hour')), g);
+        }
+        var jobs = (plan.mine || []).map(function (id) { return byId[id]; }).filter(function (i) { return i && !state.gone[i.id]; });
+        if ((plan.todo || []).length || jobs.length) {
+          var g2 = el('div', 'group');
+          (plan.todo || []).forEach(function (x) { g2.appendChild(add(el('div', 'row plain static'), el('span', 'bico', '•'), el('div', 't', x))); });
+          jobs.forEach(function (i) { g2.appendChild(taskRow(i, { who: false, last: i.rep && i.rep !== 'daily' })); });
+          add(box, add(el('div', 'lbl'), el('span', '', 'To do')), g2);
+        }
+        if ((plan.forgot || []).length) {
+          var g3 = el('div', 'group');
+          plan.forgot.forEach(function (x) { g3.appendChild(add(el('div', 'row plain static'), el('div', 't', x))); });
+          add(box, add(el('div', 'lbl'), el('span', '', 'Don’t forget')), g3);
+        }
+        var fits = {}; (plan.suggest || []).forEach(function (s) { fits[s.id] = s.when || 'fits your day'; });
+        var grabs = (d.grabs || []).map(function (id) { return byId[id]; }).filter(Boolean);
+        var taken = (plan.taken || []).map(function (id) { return byId[id]; }).filter(Boolean);
+        var pool = uniq(taken.concat(grabs.filter(function (i) { return fits[i.id]; }), grabs)).slice(0, 8);
+        if (pool.length) {
+          var g4 = el('div', 'group');
+          pool.forEach(function (i) {
+            var mine = owner(i) === me, r = el('div', 'row static'), t = el('div', 't');
+            t.appendChild(el('b', '', i.task));
+            var sm = el('small', '');
+            if (fits[i.id]) sm.appendChild(el('span', 'fits', 'Fits ' + fits[i.id]));
+            var extra = [i.mins ? minsText(i.mins) : '', i.late > 0 ? (i.late === 1 ? '1 day late' : i.late + ' days late') : ''].filter(Boolean).join(' · ');
+            if (extra) sm.appendChild(document.createTextNode((fits[i.id] ? ' · ' : '') + extra));
+            t.appendChild(sm);
+            var b = el('button', 'take', mine ? 'Yours ✓' : 'I’ll do it');
+            b.disabled = mine;
+            b.onclick = function (e) { e.stopPropagation(); buzz(); b.disabled = true; b.textContent = 'Yours ✓';
+              api('apiTakeJob', [i.id, me]).then(function (d2) { fresh(d2); render(); draw(); }).catch(function (er) { b.disabled = false; b.textContent = 'I’ll do it'; showError(er && er.message ? er.message : String(er)); }); };
+            add(r, el('span', 'bico', '🧹'), t, b);
+            g4.appendChild(r);
+          });
+          add(box, add(el('div', 'lbl'), el('span', '', 'Up for grabs today'), el('span', 'r', 'house jobs nobody has')), g4);
+        }
+        var more = el('button', 'linkbtn', '+ Add to my day');
+        more.onclick = function () { step = 'dump'; draw(); };
+        box.appendChild(more);
+      };
+      draw();
+    });
+  });
+}
+
 // ---------- Spending: the family's month, by category and by who paid ----------
 var CAT_ICON = { Groceries: '🛒', Fuel: '⛽', Household: '🧽', 'Eating out': '🍽', Health: '💊', Bills: '💡', Staff: '🧹', Travel: '🚕', Other: '🧾' };
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -1783,6 +1914,7 @@ boot(function () {
 setInterval(function () {
   if (!document.hidden && state.pending === 0 && !document.querySelector('.scrim') && document.activeElement.tagName !== 'INPUT') load();
 }, 15000);
+if (TAB0 === 'plan') setTimeout(planSheet, 250);
 if (!getWho()) pickMe(function () { if (!tipsSeen()) showTips(); });
 else if (!tipsSeen()) showTips();
 });
