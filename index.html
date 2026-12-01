@@ -51,6 +51,17 @@
   .sheet .lbl { font-size: 13px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; margin: 0 4px 7px; }
   .sheet .lbl .r { font-size: 13px; }
   .lbl.red { color: var(--red); }
+  .spend-hero { text-align: center; margin: 4px 0 18px; }
+  .spend-hero b { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.6px; }
+  .spend-hero small { color: var(--muted); font-size: 14px; }
+  .months { display: flex; align-items: flex-end; gap: 8px; height: 92px; margin: 0 4px 22px; }
+  .months button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 5px; font-size: 12px; color: var(--muted); }
+  .months i { display: block; width: 100%; max-width: 34px; border-radius: 6px 6px 3px 3px; background: var(--fill); min-height: 4px; }
+  .months button.on i { background: var(--accent); }
+  .months button.on { color: var(--text); font-weight: 600; }
+  .spbar { height: 5px; border-radius: 3px; background: var(--fill); margin-top: 6px; overflow: hidden; }
+  .spbar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .amt { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
   .lbl .r { text-transform: none; letter-spacing: 0; }
   .group { background: var(--card); border-radius: 14px; overflow: hidden; margin-bottom: 28px; box-shadow: var(--shadow); }
   .sheet .group { margin-bottom: 22px; }
@@ -1333,6 +1344,7 @@ function renderShop(m) {
     seg.appendChild(b);
   });
   m.appendChild(seg);
+  if (state.list === 'grocery') spendCard(m);
   var g = el('div', 'group');
   items.concat(gone.filter(function (x) { return !items.some(function (y) { return y.id === x.id; }); })).forEach(function (i) {
     var done = isDone(i), r = el('div', 'row' + (done ? ' done' : '')), c = el('span', 'check'), t = el('div', 't');
@@ -1348,6 +1360,80 @@ function renderShop(m) {
   if (state.list === 'grocery') boughtSection(m, items);
 }
 
+// ---------- Spending: the family's month, by category and by who paid ----------
+var CAT_ICON = { Groceries: '🛒', Fuel: '⛽', Household: '🧽', 'Eating out': '🍽', Health: '💊', Bills: '💡', Staff: '🧹', Travel: '🚕', Other: '🧾' };
+var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function spendMonth(ym, short) { var n = MONTHS[Number(ym.slice(5, 7)) - 1] || ''; return short ? n.slice(0, 3) : n + ' ' + ym.slice(0, 4); }
+function spendCard(m) {
+  var sp = state.data.spend || {}, months = sp.months || [], ym = isoDay(0).slice(0, 7);
+  var cur = months.filter(function (x) { return x.month === ym; })[0];
+  var r = el('div', 'row'), t = el('div', 't');
+  t.appendChild(el('b', '', 'Spent this month'));
+  var top = cur ? Object.keys(cur.cats).sort(function (a, b) { return cur.cats[b] - cur.cats[a]; }).slice(0, 2) : [];
+  t.appendChild(el('small', '', top.length ? top.map(function (c) { return c + ' ₹' + money(cur.cats[c]); }).join(' · ') : 'Send Tia a receipt, or say “paid ₹800 for gas”'));
+  add(r, el('span', 'bico', '💸'), t, el('span', 'amt', '₹' + money(cur ? cur.total : 0)), el('span', 'note', '›'));
+  r.onclick = function () { buzz(); spendingSheet(ym); };
+  m.appendChild(add(el('div', 'group'), r));
+}
+function spendingSheet(ym) {
+  sheet({ title: 'Spending', right: 'Done', onRight: function (c) { c(); } }, function (p) {
+    var box = el('div');
+    p.appendChild(box);
+    function draw() {
+      box.innerHTML = '';
+      var sp = state.data.spend || {}, months = (sp.months || []).slice(-6);
+      var m = months.filter(function (x) { return x.month === ym; })[0] || { month: ym, total: 0, cats: {}, who: {} };
+      var prev = (sp.months || []).filter(function (x) { return x.month < ym; }).slice(-1)[0];
+      var hero = el('div', 'spend-hero');
+      add(hero, el('b', '', '₹' + money(m.total)),
+        el('small', '', spendMonth(ym) + (prev ? ' · ₹' + money(prev.total) + ' in ' + spendMonth(prev.month, true) : '')));
+      box.appendChild(hero);
+      if (months.length > 1) {
+        var max = Math.max.apply(null, months.map(function (x) { return x.total; })) || 1, row = el('div', 'months');
+        months.forEach(function (x) {
+          var b = el('button', x.month === ym ? 'on' : ''), bar = el('i');
+          bar.style.height = Math.max(4, Math.round(x.total / max * 64)) + 'px';
+          add(b, bar, el('span', '', spendMonth(x.month, true)));
+          b.onclick = function () { buzz(); ym = x.month; draw(); };
+          row.appendChild(b);
+        });
+        box.appendChild(row);
+      }
+      var split = function (label, obj, icon) {
+        var keys = Object.keys(obj).sort(function (a, b) { return obj[b] - obj[a]; });
+        if (!keys.length) return;
+        var top = obj[keys[0]] || 1, g = el('div', 'group');
+        keys.forEach(function (k) {
+          var r = el('div', 'row plain static'), t = el('div', 't'), bar = el('div', 'spbar'), fill = el('i');
+          fill.style.width = Math.round(obj[k] / top * 100) + '%';
+          bar.appendChild(fill);
+          var head = el('div', ''); head.style.display = 'flex';
+          add(head, el('b', '', (icon ? icon(k) + ' ' : '') + k), el('span', 'amt', '₹' + money(obj[k])));
+          add(t, head, bar);
+          t.style.flex = '1';
+          g.appendChild(add(r, t));
+        });
+        add(box, add(el('div', 'lbl'), el('span', '', label), el('span', 'r', m.total ? '' : '')), g);
+      };
+      split('By category', m.cats, function (c) { return CAT_ICON[c] || '🧾'; });
+      split('Who paid', m.who);
+      var rec = (sp.receipts || []).filter(function (x) { return x.date.slice(0, 7) === ym; });
+      if (rec.length) {
+        var g = el('div', 'group');
+        rec.forEach(function (x) {
+          var r = el('div', 'row static'), t = el('div', 't');
+          t.appendChild(el('b', '', x.store));
+          t.appendChild(el('small', '', whenText(x.date) + ' · ' + x.who + (x.items > 1 ? ' · ' + x.items + ' items' : '')));
+          add(r, el('span', 'bico', CAT_ICON[x.cat] || '🧾'), t, el('span', 'amt', '₹' + money(x.amount)));
+          g.appendChild(r);
+        });
+        add(box, add(el('div', 'lbl'), el('span', '', 'Receipts'), el('span', 'r', rec.length + '')), g);
+      }
+      if (!m.total) box.appendChild(add(el('div', 'group'), el('div', 'empty', 'Nothing yet for ' + spendMonth(ym) + '. Send Tia a photo of any receipt, or tell her what you paid: “paid Vicentine ₹6,000”, “petrol ₹2,000”.')));
+    }
+    draw();
+  });
+}
 function money(n) { n = Number(n) || 0; return n % 1 ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n.toLocaleString('en-IN'); }
 // What we've bought (from receipts): last bought, how often, and a one-tap add when it's about due again.
 function boughtSection(m, onList) {
