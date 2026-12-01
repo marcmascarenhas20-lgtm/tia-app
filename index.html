@@ -66,6 +66,8 @@
   .sched .row { min-height: 44px; padding: 9px 14px; }
   .sched .tm { flex: none; width: 74px; color: var(--muted); font-size: 14.5px; font-variant-numeric: tabular-nums; }
   .fits { color: var(--accent); font-weight: 500; }
+  .t small.std { display: block; color: var(--muted); font-style: italic; }
+  .note-line { margin: -4px 4px 10px; color: var(--muted); font-size: 14px; line-height: 1.4; }
   .spend-hero { text-align: center; margin: 4px 0 18px; }
   .spend-hero b { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.6px; }
   .spend-hero small { color: var(--muted); font-size: 14px; }
@@ -342,7 +344,7 @@ var SAVED = {}; try { SAVED = JSON.parse(localStorage.getItem('tia_link') || '{}
 var K = Q.get('k') || SAVED.k || '';
 var DEP = Q.get('a') || SAVED.a || "AKfycbwonMXL98uLyql5qHPddpJE4Vy8JBrKGA89XZPa4npVcROEnwochD_Y2wKLTlQ05PVc";
 var API = 'https://script.google.com/macros/s/' + DEP + '/exec';
-var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events', 'plan'].indexOf(t) >= 0 ? t : 'today'; })(
+var TAB0 = (function (t) { return ['today', 'all', 'fridge', 'grocery', 'amazon', 'lists', 'events', 'plan', 'own'].indexOf(t) >= 0 ? t : 'today'; })(
   Q.get('tab') || Q.get('tgWebAppStartParam') || (TG && TG.initDataUnsafe && TG.initDataUnsafe.start_param));
 var NAMES = [], PEOPLE = [], ROLES = {}, INITIALS = {};
 if (TG) { try { TG.ready(); TG.expand(); if (TG.disableVerticalSwipes) TG.disableVerticalSwipes(); } catch (e) {} }
@@ -609,6 +611,8 @@ function taskRow(i, o) {
     });
     t.appendChild(sm);
   }
+  var std = !done && (String(i.notes || '').match(/Standard:\s*([^·]+)/i) || [])[1];
+  if (std) t.appendChild(el('small', 'std', '✓ means: ' + std.trim()));
   add(r, c, t);
   var who = owner(i);
   if (done && o.thank && i.doneBy && i.doneBy !== getWho() && getWho()) {
@@ -738,6 +742,7 @@ function renderToday(m) {
   m.appendChild(seg);
   if (state.view === 'week') return renderWeek(m);
   planCard(m);
+  ownCard(m);
 
   var f = function (l) { return (l || []).filter(function (i) { return !isDone(i) && !state.gone[i.id] && passes(i); }); };
   var overdue = f(d.overdue), today = f(d.today), next = f(d.requests);
@@ -957,10 +962,11 @@ function personSheet(n) {
 function whoDoesWhat() {
   sheet({ title: 'Who does what', right: 'Done', onRight: function (c) { c(); }, onClose: function () { state.redraw = null; } }, function (p) {
     var box = el('div', 'wdw');
-    p.appendChild(el('div', 'lbl', 'Tap a face to give someone a regular job. Tap it again to clear it.'));
     p.appendChild(box);
     state.redraw = function () {
       box.innerHTML = '';
+      areasGroup(box);
+      box.appendChild(el('div', 'lbl', 'Single jobs · tap a face to give one, tap again to clear'));
       var jobs = (state.data.all || []).slice(), groups = [], rooms = {};
       var daily = jobs.filter(function (i) { return i.rep === 'daily'; });
       if (daily.length) groups.push(['Every day', daily]);
@@ -987,6 +993,47 @@ function whoDoesWhat() {
     };
     state.redraw();
   });
+}
+
+// Areas: whoever owns one owns it end to end (noticing, planning, doing). Its jobs, new requests and weekly check go to them.
+function areasGroup(box) {
+  var areas = state.data.areas || [];
+  if (!areas.length) return;
+  var free = areas.filter(function (a) { return !a.owner; }).length;
+  var l = el('div', 'lbl'); add(l, el('span', '', 'Who owns what'), el('span', 'r', free ? free + ' without an owner' : 'all owned'));
+  var note = el('div', 'note-line', 'Own an area from start to finish: noticing, planning and doing. Its jobs and new requests come to you.');
+  var g = el('div', 'group');
+  areas.forEach(function (a) {
+    var r = el('div', 'row plain static'), t = el('div', 't'), chips = el('div', 'chips');
+    var bits = [a.jobs ? a.jobs + ' job' + (a.jobs === 1 ? '' : 's') : 'no jobs yet'];
+    if ((a.checks || []).length) bits.push('checks ' + a.checks.join(', ').toLowerCase() + (a.day ? ' on ' + a.day : ''));
+    add(t, el('b', '', a.name), el('small', '', bits.join(' · ')));
+    NAMES.forEach(function (n) {
+      var b = el('button', 'chip' + (a.owner === n ? ' on' : ''));
+      b.setAttribute('aria-label', (a.owner === n ? 'Clear ' : 'Give to ') + n);
+      b.appendChild(avatar(n));
+      b.onclick = function (e) {
+        e.stopPropagation(); buzz();
+        var to = a.owner === n ? '' : n;
+        a.owner = to; state.redraw && state.redraw();
+        api('apiClaimArea', [a.name, to, getWho() || n]).then(function (d) { fresh(d); render(); state.redraw && state.redraw(); })
+          .catch(function (er) { showError(er && er.message ? er.message : String(er)); });
+      };
+      chips.appendChild(b);
+    });
+    g.appendChild(add(r, t, chips));
+  });
+  add(box, l, note, g);
+}
+function ownCard(m) {
+  var me = getWho(), areas = state.data.areas || [];
+  if (!me || NAMES.indexOf(me) < 0 || !areas.length || areas.some(function (a) { return a.owner === me; })) return;
+  var free = areas.filter(function (a) { return !a.owner; }).length;
+  var r = el('div', 'row'), t = el('div', 't');
+  add(t, el('b', '', 'Pick what you own'), el('small', '', free + ' of ' + areas.length + ' areas have no owner yet'));
+  add(r, el('span', 'bico', '🙋'), t, el('span', 'note', '›'));
+  r.onclick = function () { buzz(); whoDoesWhat(); };
+  m.appendChild(add(el('div', 'group'), r));
 }
 
 // ---------- the week ahead ----------
@@ -1938,6 +1985,7 @@ setInterval(function () {
   if (!document.hidden && state.pending === 0 && !document.querySelector('.scrim') && document.activeElement.tagName !== 'INPUT') load();
 }, 15000);
 if (TAB0 === 'plan') setTimeout(planSheet, 250);
+if (TAB0 === 'own') setTimeout(whoDoesWhat, 250);
 if (!getWho()) pickMe(function () { if (!tipsSeen()) showTips(); });
 else if (!tipsSeen()) showTips();
 });
