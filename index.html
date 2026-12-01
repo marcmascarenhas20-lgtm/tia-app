@@ -723,7 +723,7 @@ function passes(i) {
 
 function renderToday(m) {
   var d = state.data, me = getWho();
-  var scope = uniq([].concat(d.overdue, d.today, d.daily, d.doneToday || []));
+  var scope = uniq([].concat(d.overdue, d.today, d.doneToday || [])).filter(function (i) { return i.rep !== 'daily'; });   // every-day jobs aren't ticked
   var doneN = scope.filter(isDone).length;
   var now = new Date();
   m.appendChild(pageHead(now.toLocaleDateString('en-GB', { weekday: 'long' }),
@@ -741,10 +741,10 @@ function renderToday(m) {
 
   var f = function (l) { return (l || []).filter(function (i) { return !isDone(i) && !state.gone[i.id] && passes(i); }); };
   var overdue = f(d.overdue), today = f(d.today), next = f(d.requests);
-  var daily = f(d.daily);   // every-day jobs sit in Today with everything else
+  var everyDay = (d.daily || []).filter(passes);   // every-day jobs: a reminder at their time, never ticked
 
   // the household at a glance: tap a face to see only their jobs
-  var openAll = uniq([].concat(d.overdue, d.today, d.requests, d.daily)).filter(function (i) { return !isDone(i); });
+  var openAll = uniq([].concat(d.overdue, d.today, d.requests)).filter(function (i) { return !isDone(i) && i.rep !== 'daily'; });
   var ppl = el('div', 'people' + (state.filter !== 'all' ? ' f' : ''));
   PEOPLE.forEach(function (n) {
     var mine = openAll.filter(function (i) { return owner(i) === n; });
@@ -760,14 +760,13 @@ function renderToday(m) {
   var row = function (i) { return taskRow(i, { asked: true }); };
   if (state.filter === 'all' && me) {
     var isMine = function (i) { return owner(i) === me; };
-    var mine = overdue.concat(today, daily, next).filter(isMine);
+    var mine = overdue.concat(today, next).filter(isMine);
     overdue = overdue.filter(function (i) { return !isMine(i); });
     today = today.filter(function (i) { return !isMine(i); });
-    daily = daily.filter(function (i) { return !isMine(i); });
     next = next.filter(function (i) { return !isMine(i); });
     if (mine.length) m.appendChild(group('For you', mine, function (i) { return taskRow(i, { asked: true, who: false }); }));
     else {
-      var free = overdue.concat(today, daily, next).filter(function (i) { return !owner(i); }).slice(0, 2);
+      var free = overdue.concat(today, next).filter(function (i) { return !owner(i); }).slice(0, 2);
       if (free.length) m.appendChild(group('Nothing on you. Pick one up?', free, function (i) { return taskRow(i, { take: true }); }));
     }
   }
@@ -800,11 +799,12 @@ function renderToday(m) {
   var notAway = function (i) { var o = owner(i); return staff.indexOf(o) < 0 || here.indexOf(o) >= 0; };
   overdue = overdue.filter(function (i) { return !isRegular(i) && notIn(i) && notAway(i); });
   today = today.filter(function (i) { return !isRegular(i) && notIn(i) && notAway(i); });
-  daily = daily.filter(notAway);
   next = next.filter(function (i) { return notIn(i) && notAway(i); });
-  add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, visit, isReq), group('Today', today.concat(daily), row), group('Up next', next, row));
+  add(m, group('Overdue', overdue, row, 'red'), prioGroup(jobs, visit, isReq), group('Today', today, row), group('Up next', next, row));
+  if (everyDay.length) m.appendChild(group('Every day', everyDay.sort(function (a, b) { return (dailyAt(a) == null ? 1e4 : dailyAt(a)) - (dailyAt(b) == null ? 1e4 : dailyAt(b)); }),
+    function (i) { return dailyRow(i, true); }, '', 'reminder at the time'));
 
-  var left = f(d.overdue).length + f(d.today).length + f(d.requests).length + f(d.daily).length;
+  var left = f(d.overdue).length + f(d.today).length + f(d.requests).length;
   if (!left) {
     var who = state.filter === 'all' ? '' : state.filter === me ? 'you' : state.filter;
     if (who) m.appendChild(add(el('div', 'group'), el('div', 'empty', 'Nothing on the list for ' + who + '. Tap the face again to see everyone.')));
@@ -925,7 +925,9 @@ function personSheet(n) {
         .filter(function (i) { return !i.rep && mine(i); })
         .sort(function (a, b) { return (rank(a) - rank(b)) || (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0); });
       var regular = (d.all || []).filter(function (i) { return i.owner === n || i.takenBy === n; });
-      var todays = regular.filter(function (i) { return !isDone(i) && !state.gone[i.id] && (i.rep === 'daily' || i.late > 0 || !i.inDays); })
+      var everyDay = regular.filter(function (i) { return i.rep === 'daily'; });
+      regular = regular.filter(function (i) { return i.rep !== 'daily'; });
+      var todays = regular.filter(function (i) { return !isDone(i) && !state.gone[i.id] && (i.late > 0 || !i.inDays); })
         .sort(function (a, b) { return staleness(b) - staleness(a); });
       var later = regular.filter(function (i) { return todays.indexOf(i) < 0; });
       if (plate.length) {
@@ -940,7 +942,8 @@ function personSheet(n) {
         add(box, l, g);
       }
       add(box,
-        group('Today', todays, function (i) { return taskRow(i, { last: i.rep !== 'daily', who: false }); }, '', todays.length ? todays.length + ' to do' : ''),
+        group('Today', todays, function (i) { return taskRow(i, { last: true, who: false }); }, '', todays.length ? todays.length + ' to do' : ''),
+        group('Every day', everyDay, function (i) { return dailyRow(i, false); }),
         group('Regular jobs', later, function (i) { return taskRow(i, { rep: true, who: false }); }));
       if (!plate.length && !todays.length && !later.length)
         box.appendChild(el('div', 'empty', (n === me ? 'Nothing on you' : 'Nothing on ' + n) + '. Give out jobs in Who does what.'));
@@ -1059,6 +1062,27 @@ function listSheet(title, items, o) {
   });
 }
 
+// Every-day jobs: when they happen and who does them. Not ticked; the owner gets a reminder at the time.
+function dailyAt(i) {
+  var x = (i.task + ' ' + ((String(i.notes || '').match(/\b(?:at|time:)\s*[^·]+/i) || [''])[0])).toLowerCase();
+  var m = x.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)/);
+  if (m) return (Number(m[1]) % 12 + (m[3] === 'pm' ? 12 : 0)) * 60 + Number(m[2] || 0);
+  if (/\bmorning\b/.test(x)) return 420;
+  if (/\bafternoon\b/.test(x)) return 840;
+  if (/\bevening\b/.test(x)) return 1080;
+  if (/\bnight\b/.test(x)) return 1260;
+  return null;
+}
+function dailyRow(i, showWho) {
+  var r = el('div', 'row static'), t = el('div', 't'), at = dailyAt(i);
+  var clock = at == null ? '' : (Math.floor(at / 60) % 12 || 12) + (at % 60 ? ':' + String(at % 60).padStart(2, '0') : '') + (at < 720 ? ' am' : ' pm');
+  t.appendChild(el('b', '', i.task.replace(/\s*\((\d{1,2}(:\d{2})?\s*(am|pm)|morning|afternoon|evening|night)\)\s*$/i, '')));
+  t.appendChild(el('small', '', [showWho ? (owner(i) || 'No one yet') : '', clock].filter(Boolean).join(' · ')));
+  add(r, el('span', 'bico', '🔁'), t);
+  r.onclick = function () { buzz(); editTask(i); };
+  return r;
+}
+
 // ---------- Home (rooms) ----------
 function roomStatus(items) {
   var daily = items.filter(function (i) { return i.rep === 'daily'; });
@@ -1069,8 +1093,7 @@ function roomStatus(items) {
   if (today) return { cls: 'yel', text: today === 1 ? '1 due today' : today + ' due today', rank: 1 };
   var nexts = open.filter(function (i) { return i.due; }).map(function (i) { return i.due; }).sort();
   if (nexts.length) return { cls: '', text: 'Next ' + whenText(nexts[0]), rank: 2 };
-  if (daily.length) { var left = daily.filter(function (i) { return !isDone(i); }).length;
-    return { cls: '', text: left ? 'Every day · ' + left + ' left' : 'Every day · done', rank: 2 }; }
+  if (daily.length) return { cls: '', text: 'Every day', rank: 2 };
   return { cls: '', text: 'All done', rank: 2 };
 }
 
