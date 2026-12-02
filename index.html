@@ -52,6 +52,8 @@
   .sheet .lbl .r { font-size: 13px; }
   .lbl.red { color: var(--red); }
   .plan-q { margin: 6px 4px 14px; }
+  .plan-why { margin: 10px 4px 0; color: var(--red); }
+  .plan-why:empty { display: none; }
   .plan-q b { display: block; font-size: 24px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
   .plan-q small { display: block; margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.4; }
   textarea.dump { display: block; width: 100%; min-height: 168px; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--card);
@@ -325,7 +327,7 @@
   .toast.show { opacity: 1; transform: none; pointer-events: auto; }
   .toast span { flex: 1; }
   .toast button { color: #7ee2ae; font-weight: 600; font-size: 15px; }
-  .err { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--red-soft); color: var(--red); font-size: 14px; }
+  .err { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: var(--red-soft); color: var(--red); font-size: 14px; cursor: pointer; }
   .ptr { height: 0; overflow: hidden; text-align: center; color: var(--muted); font-size: 13px; transition: height .2s; }
 </style>
 </head>
@@ -383,10 +385,19 @@ var state = {
 };
 
 window.onerror = function (msg, src, line) { showError(msg + ' (line ' + line + ')'); };
+// A dropped connection (phone waking up, switching networks) shows as "Load failed" / "Failed to fetch".
+function isNetErr(msg) { return /load failed|failed to fetch|networkerror|network connection|timed out|internet connection/i.test(String(msg || '')); }
+// One message at a time, in plain words. Tap it to try again.
 function showError(msg) {
-  var m = document.getElementById('main'), d = el('div', 'err', 'Something went wrong: ' + msg);
+  var m = document.getElementById('main');
+  if (!m) return;
+  clearError();
+  var net = isNetErr(msg);
+  var d = el('div', 'err', net ? 'Couldn’t reach Tia. Check your connection, then tap here to try again.' : 'Something went wrong: ' + msg);
+  d.onclick = function () { clearError(); load(true); };
   m.insertBefore(d, m.firstChild);
 }
+function clearError() { [].slice.call(document.querySelectorAll('#main .err')).forEach(function (e) { e.parentNode.removeChild(e); }); }
 
 // ---------- small helpers ----------
 function el(tag, cls, text) {
@@ -459,12 +470,24 @@ function toast(msg, action, fn) {
 }
 
 // ---------- talking to the house list ----------
+// Calls that are safe to send twice are retried when the connection drops (a phone just woken up often
+// loses the first request). Ticks and other changes are not, so nothing is ever done twice.
+var RETRY_OK = { apiList: 1, apiRooms: 1, apiPlanDay: 1, apiLookup: 1 };
 function api(fn, args) {
-  return fetch(API + '?api=1&k=' + encodeURIComponent(K), {
-    method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ fn: fn, args: args || [], init: (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '' })
-  }).then(function (r) { return r.json(); })
-    .then(function (d) { if (d && d.error) throw new Error(d.error); return d; });
+  var tries = RETRY_OK[fn] ? 3 : 1;
+  var once = function () {
+    return fetch(API + '?api=1&k=' + encodeURIComponent(K), {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn: fn, args: args || [], init: (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '' })
+    }).then(function (r) { return r.json(); });
+  };
+  var attempt = function (n) {
+    return once().catch(function (e) {
+      if (n + 1 >= tries || !isNetErr(e && e.message)) throw e;
+      return new Promise(function (ok) { setTimeout(ok, n ? 3000 : 1200); }).then(function () { return attempt(n + 1); });
+    });
+  };
+  return attempt(0).then(function (d) { if (d && d.error) throw new Error(d.error); return d; });
 }
 function fresh(d) { state.data = d; state.prioOv = null; state.doneOv = {}; state.whoOv = {}; state.gone = {}; state.ver++; loadRooms(); }
 function server(fn, args, onFail) {
@@ -477,14 +500,21 @@ function server(fn, args, onFail) {
     if (onFail) onFail();
     state.gone = {};
     render();
-    toast('Couldn\'t save. Check your connection.');
-    showError(err && err.message ? err.message : String(err));
+    var msg = err && err.message ? err.message : String(err);
+    if (isNetErr(msg)) toast('Couldn\'t save. Check your connection.');
+    else showError(msg);
   });
 }
-function load() {
+// loud: the person asked for it (opened the app, tapped retry). Background refreshes fail quietly
+// and just try again next time; the list on screen stays as it is.
+function load(loud) {
   return api('apiList', []).then(function (d) {
+    clearError();
     if (state.pending === 0) { fresh(d); render(); }
-  }).catch(function (err) { showError(err && err.message ? err.message : String(err)); });
+  }).catch(function (err) {
+    var msg = err && err.message ? err.message : String(err);
+    if (loud || !isNetErr(msg)) showError(msg);
+  });
 }
 
 function toggle(i, rowEl) {
@@ -1497,12 +1527,17 @@ function planSheet() {
         go.onclick = function () {
           var v = ta.value.trim();
           if (!v) { ta.focus(); return; }
-          go.disabled = true; go.textContent = 'Planning your day…';
-          api('apiPlanDay', [v, me]).then(function (d) { fresh(d); step = 'plan'; draw(); render(); })
-            .catch(function (e) { go.disabled = false; go.textContent = 'Try again'; showError(e && e.message ? e.message : String(e)); });
+          go.disabled = true; go.textContent = 'Planning your day…'; why.textContent = '';
+          api('apiPlanDay', [v, me]).then(function (d) { clearError(); fresh(d); step = 'plan'; draw(); render(); })
+            .catch(function (e) {
+              var msg = e && e.message ? e.message : String(e);
+              go.disabled = false; go.textContent = 'Try again';
+              why.textContent = isNetErr(msg) ? 'Couldn’t reach Tia. Your words are still here, so tap Try again once you’re connected.' : msg;
+            });
         };
         row.appendChild(go);
-        add(box, q, ta, row);
+        var why = el('div', 'note-line plan-why');
+        add(box, q, ta, row, why);
         if (plan) { var back = el('button', 'linkbtn', '‹ Back to my day'); back.onclick = function () { step = 'plan'; draw(); }; box.appendChild(back); }
         if (!SR) setTimeout(function () { ta.focus(); }, 350);
       };
@@ -1972,13 +2007,13 @@ function render() {
     if (y0 === null) return;
     var dy = (e.changedTouches[0].clientY - y0);
     y0 = null;
-    if (dy > 90) { ptr.textContent = 'Refreshing…'; load().then(function () { ptr.style.height = '0'; }); }
+    if (dy > 90) { ptr.textContent = 'Refreshing…'; load(true).then(function () { ptr.style.height = '0'; }); }
     else ptr.style.height = '0';
   });
 })();
 
 document.getElementById('fab').onclick = quickAdd;
-document.addEventListener('visibilitychange', function () { if (!document.hidden && state.pending === 0) load(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(function () { if (state.pending === 0) load(); }, 800); });
 boot(function () {
 // Keep the list fresh while it's open (changes from the chat show up on their own).
 setInterval(function () {
