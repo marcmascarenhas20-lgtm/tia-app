@@ -52,7 +52,10 @@
   .sheet .lbl .r { font-size: 13px; }
   .lbl.red { color: var(--red); }
   .plan-q { margin: 6px 4px 14px; }
-  .plan-why { margin: 10px 4px 0; color: var(--red); }
+  .plan-why { margin: 10px 4px 0; color: var(--muted); }
+  .rec-status { margin: 8px 4px 0; color: var(--green, #34c759); font-size: 15px; font-weight: 600; }
+  .rec-status:empty { display: none; }
+  .stopsq { display: inline-block; width: 18px; height: 18px; border-radius: 4px; background: #fff; vertical-align: middle; }
   .plan-why:empty { display: none; }
   .plan-q b { display: block; font-size: 24px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
   .plan-q small { display: block; margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.4; }
@@ -1476,6 +1479,69 @@ function renderShop(m) {
   if (state.list === 'grocery') boughtSection(m, items);
 }
 
+// ---------- voice: keep the screen on, record, send ----------
+// Wake Lock where the phone has it; otherwise a tiny silent looping video does the same job.
+var NOSLEEP_MP4 = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMEbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAAAAHLbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMAIPEiagEABGjOPIAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAAbAAAAGwAAAAYc3R0cwAAAAAAAAABAAAAAgAAQAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABIAAAAJAAAAFHN0Y28AAAAAAAAAAQAAAzQAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAAAjbWRhdAAAAA5liIQGf///D0UAAU9/gAAAAAVBmiAY9Q==';
+function keepAwake() {
+  var lock = null, vid = null, gone = false;
+  var video = function () {
+    try {
+      vid = document.createElement('video');
+      vid.setAttribute('playsinline', ''); vid.setAttribute('muted', ''); vid.muted = true; vid.loop = true; vid.src = NOSLEEP_MP4;
+      vid.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
+      document.body.appendChild(vid);
+      var p = vid.play(); if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  };
+  try {
+    if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').then(function (l) { if (gone) l.release(); else lock = l; }).catch(video);
+    else video();
+  } catch (e) { video(); }
+  return function () { gone = true; try { if (lock) lock.release(); } catch (e) {} if (vid) { try { vid.pause(); vid.parentNode.removeChild(vid); } catch (e) {} } };
+}
+function canRecord() {
+  return !!(state.data && state.data.voice && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+}
+// Records plain 16 kHz WAV (every phone can make it and Gemini reads it). Returns { stop }, then calls .done({ b64, mime }).
+function startRecording(onFail) {
+  var AC = window.AudioContext || window.webkitAudioContext, ctx, src, node, stream, chunks = [], rate = 16000, stopped = false;
+  var h = { stop: function () { finish(); }, done: null };
+  try { ctx = new AC(); if (ctx.resume) ctx.resume(); } catch (e) { onFail('This phone can’t record here. Use the mic on your keyboard.'); return null; }   // made during the tap, or iPhones keep it muted
+  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) {
+    if (stopped) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+    stream = s; src = ctx.createMediaStreamSource(s);
+    node = (ctx.createScriptProcessor || ctx.createJavaScriptNode).call(ctx, 4096, 1, 1);
+    node.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+    src.connect(node); node.connect(ctx.destination);
+    if (ctx.resume) ctx.resume();
+  }).catch(function () { stopped = true; onFail('Tia needs the microphone. Allow it when your phone asks, or use the mic on your keyboard.'); });
+  function finish() {
+    if (stopped) return; stopped = true;
+    try { src && src.disconnect(); node && node.disconnect(); } catch (e) {}
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    var inRate = ctx ? ctx.sampleRate : 48000;
+    try { ctx && ctx.close(); } catch (e) {}
+    var n = 0; chunks.forEach(function (c) { n += c.length; });
+    if (n < inRate * 0.7) return onFail('That was very short. Tap 🎤 and talk, then tap ■.');
+    var all = new Float32Array(n), o = 0; chunks.forEach(function (c) { all.set(c, o); o += c.length; });
+    var step = inRate / rate, len = Math.floor(n / step), pcm = new DataView(new ArrayBuffer(44 + len * 2));
+    var str = function (off, t) { for (var i = 0; i < t.length; i++) pcm.setUint8(off + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); pcm.setUint32(4, 36 + len * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    pcm.setUint32(16, 16, true); pcm.setUint16(20, 1, true); pcm.setUint16(22, 1, true); pcm.setUint32(24, rate, true);
+    pcm.setUint32(28, rate * 2, true); pcm.setUint16(32, 2, true); pcm.setUint16(34, 16, true); str(36, 'data'); pcm.setUint32(40, len * 2, true);
+    for (var i = 0; i < len; i++) {   // average each block of samples down to 16 kHz
+      var a = Math.floor(i * step), b = Math.min(n, Math.floor((i + 1) * step)), sum = 0;
+      for (var j = a; j < b; j++) sum += all[j];
+      var v = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+      pcm.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+    }
+    var bytes = new Uint8Array(pcm.buffer), bin = '';
+    for (var k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+    if (h.done) h.done({ b64: btoa(bin), mime: 'audio/wav' });
+  }
+  return h;
+}
+
 // ---------- My day: say what's on your plate, get the day back, and pick up a house job ----------
 function planCard(m) {
   var me = getWho();
@@ -1504,26 +1570,55 @@ function planSheet() {
       var drawDump = function (plan) {
         var q = el('div', 'plan-q');
         add(q, el('b', '', plan ? 'Anything else today?' : 'What’s on your plate today?'),
-          el('small', '', 'Just talk: work, errands, plans, when you’re free. Tap 🎤 below or the mic on your keyboard.'));
-        var ta = el('textarea', 'dump');
+          el('small', '', 'Just talk: work, errands, plans, when you’re free. Tap 🎤 below, talk, then tap ■.'));
+        var ta = el('textarea', 'dump'), go, why;
         ta.placeholder = 'e.g. Calls from 10 to 1, then the bank. Gym at 6. Free after 8.';
         var row = el('div', 'dump-actions');
         var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SR) {
-          var mic = el('button', 'mic', '🎤'), rec = null;
+        var REC = canRecord();
+        var status = el('div', 'rec-status');
+        if (REC || SR) {
+          var mic = el('button', 'mic', '🎤'), rec = null, awake = null, tick = null;
+          var stopUi = function () { mic.classList.remove('on'); mic.textContent = '🎤'; clearInterval(tick); if (awake) { awake(); awake = null; } go.disabled = false; };
           mic.onclick = function () {
             if (rec) { rec.stop(); return; }
+            buzz();
+            awake = keepAwake();   // the screen mustn't sleep while they're talking
+            var base = ta.value.trim();
+            if (REC) {
+              // Record, then Tia writes it down with Gemini: better with Goan names and mixed languages.
+              rec = startRecording(function (err) { rec = null; stopUi(); status.textContent = ''; if (err) why.textContent = err; });
+              if (!rec) return;
+              var t0 = Date.now();
+              mic.classList.add('on'); mic.innerHTML = '<span class="stopsq"></span>'; go.disabled = true;
+              var show = function () { var s = Math.round((Date.now() - t0) / 1000); status.textContent = 'Listening… ' + Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2) + ' · tap ■ when you’re done'; if (s >= 180) rec && rec.stop(); };
+              show(); tick = setInterval(show, 500);
+              rec.done = function (audio) {
+                rec = null; stopUi();
+                status.textContent = 'Writing it down…'; go.disabled = true;
+                api('apiTranscribe', [audio.b64, audio.mime, me]).then(function (d) {
+                  status.textContent = '';
+                  ta.value = (base ? base + ' ' : '') + d.text; ta.dispatchEvent(new Event('input'));
+                  go.disabled = false; go.textContent = plan ? 'Update my day' : 'Plan my day';
+                  why.textContent = 'Check it reads right, then tap ' + go.textContent + '.';
+                }).catch(function (e) {
+                  status.textContent = ''; go.disabled = false;
+                  var msg = e && e.message ? e.message : String(e);
+                  why.textContent = isNetErr(msg) ? 'Couldn’t reach Tia. Tap 🎤 to try again once you’re connected.' : msg;
+                });
+              };
+              return;
+            }
             try {
               rec = new SR(); rec.lang = 'en-IN'; rec.continuous = true; rec.interimResults = true;
-              var base = ta.value.trim();
               rec.onresult = function (e) { var t = ''; for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' '; ta.value = (base ? base + ' ' : '') + t.trim(); };
-              rec.onend = rec.onerror = function () { rec = null; mic.classList.remove('on'); };
-              rec.start(); mic.classList.add('on'); buzz();
-            } catch (e) { rec = null; mic.classList.remove('on'); ta.focus(); }
+              rec.onend = rec.onerror = function () { rec = null; stopUi(); };
+              rec.start(); mic.classList.add('on');
+            } catch (e) { rec = null; stopUi(); ta.focus(); }
           };
           row.appendChild(mic);
         }
-        var go = el('button', 'go', plan ? 'Update my day' : 'Plan my day');
+        go = el('button', 'go', plan ? 'Update my day' : 'Plan my day');
         go.onclick = function () {
           var v = ta.value.trim();
           if (!v) { ta.focus(); return; }
@@ -1536,8 +1631,8 @@ function planSheet() {
             });
         };
         row.appendChild(go);
-        var why = el('div', 'note-line plan-why');
-        add(box, q, ta, row, why);
+        why = el('div', 'note-line plan-why');
+        add(box, q, ta, status, row, why);
         if (plan) { var back = el('button', 'linkbtn', '‹ Back to my day'); back.onclick = function () { step = 'plan'; draw(); }; box.appendChild(back); }
         if (!SR) setTimeout(function () { ta.focus(); }, 350);
       };
